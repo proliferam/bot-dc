@@ -1,0 +1,581 @@
+import 'dotenv/config';
+import {
+  Client,
+  GatewayIntentBits,
+  Partials,
+  ActionRowBuilder,
+  ButtonBuilder,
+  ButtonStyle,
+  ContainerBuilder,
+  MediaGalleryBuilder,
+  MediaGalleryItemBuilder,
+  MessageFlags,
+  SeparatorBuilder,
+  SeparatorSpacingSize,
+  Events,
+  ChannelType,
+  ModalBuilder,
+  TextInputBuilder,
+  TextInputStyle,
+  SectionBuilder,
+  ThumbnailBuilder,
+  TextDisplayBuilder,
+} from "discord.js";
+
+import fetch from "node-fetch";
+const userPurchaseData = new Map();
+
+async function openGamepassForm(interaction) {
+  const modal = new ModalBuilder()
+    .setCustomId("modal_link_gamepass")
+    .setTitle("Enviar link da Gamepass");
+
+  const input = new TextInputBuilder()
+    .setCustomId("gamepass_url")
+    .setLabel("Cole aqui o link da sua gamepass")
+    .setPlaceholder("https://www.roblox.com/game-pass/123456/Minha-Gamepass")
+    .setRequired(true)
+    .setStyle(TextInputStyle.Paragraph);
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(input)
+  );
+
+  await interaction.showModal(modal);
+}
+
+const client = new Client({
+  intents: [
+    GatewayIntentBits.Guilds,
+    GatewayIntentBits.GuildMessages,
+    GatewayIntentBits.MessageContent,
+  ],
+  partials: [Partials.Channel],
+});
+
+const TOKEN = process.env.DISCORD_TOKEN;
+const ROBLOX_SECURITY = process.env.ROBLOSECURITY;
+
+// ================================================================
+// 🔵 FUNÇÕES ROBLOX
+// ================================================================
+async function getRobloxUser(username) {
+  try {
+    const res = await fetch("https://users.roblox.com/v1/usernames/users", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Cookie": `.ROBLOSECURITY=${ROBLOX_SECURITY}`,
+      },
+      body: JSON.stringify({ usernames: [username] }),
+    });
+
+    const data = await res.json();
+    return data.data?.[0] || null;
+  } catch (err) {
+    console.error("Erro getRobloxUser:", err);
+    return null;
+  }
+}
+
+async function getRobloxAvatar(userId) {
+  const fallback =
+    "https://tr.rbxcdn.com/586b643537454d63e6245c5cf50a729df805a2f878ed397e9e273b0fcd57ac6b/150/150/AvatarHeadshot/Png";
+
+  try {
+    const res = await fetch(
+      `https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds=${userId}&size=150x150&format=Png&isCircular=false`,
+      { headers: { Cookie: `.ROBLOSECURITY=${ROBLOX_SECURITY}` } }
+    );
+
+    const data = await res.json();
+    return data.data?.[0]?.imageUrl || fallback;
+  } catch (err) {
+    console.error("Erro getRobloxAvatar:", err);
+    return fallback;
+  }
+}
+
+// 🔵 FUNÇÃO: Buscar jogos do usuário
+async function getUserGames(userId) {
+  try {
+    const res = await fetch(
+      `https://games.roblox.com/v2/users/${userId}/games?accessFilter=Public&limit=10&sortOrder=Desc`,
+      {
+        headers: { 
+          "Cookie": `.ROBLOSECURITY=${ROBLOX_SECURITY}`,
+          "Content-Type": "application/json"
+        },
+      }
+    );
+
+    const data = await res.json();
+    return data.data || [];
+  } catch (error) {
+    console.error("Erro ao buscar jogos do usuário:", error);
+    return [];
+  }
+}
+
+// 🔵 FUNÇÃO CORRIGIDA: Gerar link de CRIAÇÃO de gamepass
+function generateGamepassCreateLink(placeId) {
+  // 🔵 CORREÇÃO: Link para CRIAR gamepass, não para página de vendas
+  return `https://create.roblox.com/dashboard/creations/experiences/${placeId}/passes/create`;
+}
+
+// ================================================================
+// 🔵 BOT ONLINE
+// ================================================================
+client.once(Events.ClientReady, () => {
+  console.log(`Logado como ${client.user.tag}`);
+});
+
+// ================================================================
+// 🔵 COMANDO /sendcomponents
+// ================================================================
+client.on(Events.ClientReady, async () => {
+  await client.application.commands.set([
+    {
+      name: "sendcomponents",
+      description: "Envia o painel com Container, imagem e botão COMPRAR",
+    },
+  ]);
+
+  console.log("📦 Comando /sendcomponents registrado!");
+});
+
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isChatInputCommand()) return;
+  if (interaction.commandName !== "sendcomponents") return;
+
+  const components = [
+    new ContainerBuilder()
+      .setAccentColor(0xE6B422)
+      .addSeparatorComponents(
+        new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+      )
+      .addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder().setURL(
+            "https://media.discordapp.net/attachments/1397917461336035471/1439417508955426846/INICIAR.png?format=webp"
+          )
+        )
+      )
+      .addSeparatorComponents(
+        new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+      )
+      .addActionRowComponents(
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setStyle(ButtonStyle.Secondary)
+            .setLabel("COMPRAR")
+            .setCustomId("criar_thread_privada")
+        )
+      ),
+  ];
+
+  await interaction.reply({
+    flags: MessageFlags.IsComponentsV2,
+    components,
+  });
+});
+
+// ================================================================
+// 🔵 BOTÃO: CRIAR THREAD PRIVADA
+// ================================================================
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isButton()) return;
+
+  // 🔵 Abrir formulário para enviar link da gamepass
+  if (interaction.customId === "208492f748564cee8e14dc3d6eefd4ed") {
+    return openGamepassForm(interaction);
+  }
+
+  if (interaction.customId === "criar_thread_privada") {
+    const thread = await interaction.channel.threads.create({
+      name: `Suporte - ${interaction.user.username}`,
+      type: ChannelType.PrivateThread,
+      invitable: false,
+    });
+
+    await thread.members.add(interaction.user.id);
+    await thread.send(`Olá <@${interaction.user.id}>, bem-vindo ao seu suporte privado!`);
+
+    await thread.send({
+      flags: MessageFlags.IsComponentsV2,
+      components: [
+        new ContainerBuilder()
+          .setAccentColor(15105570)
+          .addSeparatorComponents(
+            new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+          )
+          .addMediaGalleryComponents(
+            new MediaGalleryBuilder().addItems(
+              new MediaGalleryItemBuilder().setURL(
+                "https://media.discordapp.net/attachments/1397917461336035471/1439417508955426846/INICIAR.png?format=webp"
+              )
+            )
+          )
+          .addSeparatorComponents(
+            new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+          )
+          .addActionRowComponents(
+            new ActionRowBuilder().addComponents(
+              new ButtonBuilder()
+                .setStyle(ButtonStyle.Link)
+                .setLabel("Calculadora")
+                .setURL(
+                  "https://discord.com/channels/1393579766698737786/1435746897808850974"
+                ),
+
+              new ButtonBuilder()
+                .setStyle(ButtonStyle.Secondary)
+                .setLabel("Continuar")
+                .setCustomId("btn_continuar"),
+
+              new ButtonBuilder()
+                .setStyle(ButtonStyle.Danger)
+                .setLabel("Fechar")
+                .setCustomId("btn_fechar")
+            )
+          ),
+      ],
+    });
+
+    await interaction.reply({
+      flags: MessageFlags.Ephemeral,
+      embeds: [
+        {
+          color: 0xE6B422,
+          description: "**THREAD DE COMPRA CRIADA**",
+        },
+      ],
+      components: [
+        new ActionRowBuilder().addComponents(
+          new ButtonBuilder()
+            .setStyle(ButtonStyle.Link)
+            .setLabel("Continuar Compra")
+            .setURL(thread.url)
+        ),
+      ],
+    });
+  }
+
+  if (interaction.customId === "btn_fechar") {
+    await interaction.reply({
+      content: "A thread será fechada...",
+      ephemeral: true,
+    });
+
+    setTimeout(() => interaction.channel.delete().catch(() => {}), 1500);
+  }
+
+  if (interaction.customId === "btn_continuar") {
+    openPurchaseForm(interaction);
+  }
+});
+
+// ================================================================
+// 🔵 FUNÇÃO: ABRIR FORMULÁRIO (REMOVIDA PERGUNTA CONTA/JOGO)
+// ================================================================
+async function openPurchaseForm(interaction) {
+  const modal = new ModalBuilder()
+    .setCustomId("modal_compra")
+    .setTitle("Informações da Compra");
+
+  const robloxUser = new TextInputBuilder()
+    .setCustomId("robloxUser")
+    .setLabel("Seu usuário Roblox")
+    .setPlaceholder("Ex: priorizaram")
+    .setRequired(true)
+    .setStyle(TextInputStyle.Short);
+
+  const valor = new TextInputBuilder()
+    .setCustomId("valorDesejado")
+    .setLabel("Quantos robux você deseja receber")
+    .setPlaceholder("Ex: 150")
+    .setRequired(true)
+    .setStyle(TextInputStyle.Short);
+
+  modal.addComponents(
+    new ActionRowBuilder().addComponents(robloxUser),
+    new ActionRowBuilder().addComponents(valor)
+  );
+
+  await interaction.showModal(modal);
+}
+
+// ================================================================
+// 🔵 RESPOSTA DO FORMULÁRIO (REMOVIDA LÓGICA CONTA/JOGO)
+// ================================================================
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isModalSubmit()) return;
+  if (interaction.customId !== "modal_compra") return;
+
+  const usuario = interaction.fields.getTextInputValue("robloxUser");
+  const valor = interaction.fields.getTextInputValue("valorDesejado");
+
+  // Buscar usuário Roblox
+  const robloxUser = await getRobloxUser(usuario);
+  if (!robloxUser)
+    return interaction.reply({
+      content: "Usuário Roblox não encontrado.",
+      ephemeral: true,
+    });
+
+  // Buscar automaticamente os jogos do usuário
+  const userGames = await getUserGames(robloxUser.id);
+
+  let placeId = null;
+  let gameName = null;
+  let gamepassCreateUrl = null;
+
+  if (userGames.length > 0) {
+    // Pegar a experiência principal (mais recente / primeiro item)
+    const recentGame = userGames[0];
+
+    // Usar placeId correto da API
+    placeId = recentGame.id || recentGame.placeId || null;
+    gameName = recentGame.name || null;
+
+    // 🔵 CORREÇÃO: Gerar link de CRIAÇÃO, não de vendas
+    if (placeId) {
+      gamepassCreateUrl = generateGamepassCreateLink(placeId);
+    }
+
+    console.log(`Jogo encontrado: ${gameName} (Place ID: ${placeId})`);
+    console.log(`Link de CRIAÇÃO gerado: ${gamepassCreateUrl}`);
+  } else {
+    console.log("Nenhum jogo encontrado para o usuário");
+  }
+
+  // SALVAR OS DADOS
+  const saved = {
+    usuario,
+    valorDesejado: Number(valor),
+    valorComTaxa: Math.ceil(Number(valor) / 0.70),
+    placeId: placeId,
+    gameName: gameName,
+    robloxUserId: robloxUser.id,
+    gamepassCreateUrl: gamepassCreateUrl
+  };
+
+  userPurchaseData.set(interaction.user.id, saved);
+
+  const avatarURL = await getRobloxAvatar(robloxUser.id);
+
+  // ============================================================
+  // 🔵 CONTAINER DE CONFIRMAÇÃO
+  // ============================================================
+  const containerBuilder = new ContainerBuilder()
+    .setAccentColor(15105570)
+    .addSeparatorComponents(
+      new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+    )
+    .addSectionComponents(
+      new SectionBuilder()
+        .setThumbnailAccessory(new ThumbnailBuilder().setURL(avatarURL))
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent("**CONFIRMAÇÃO DE COMPRA**")
+        )
+    )
+    .addSectionComponents(
+      new SectionBuilder()
+        .setButtonAccessory(
+          new ButtonBuilder()
+            .setStyle(ButtonStyle.Link)
+            .setLabel("ir ao perfil")
+            .setURL(`https://www.roblox.com/users/${robloxUser.id}/profile`)
+        )
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`**Usuário Roblox:** ${robloxUser.name}`)
+        )
+    )
+    .addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`**Valor desejado:** ${valor} Robux`)
+    );
+
+  // Adicionar informações do jogo se detectado
+  if (gameName) {
+    containerBuilder.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`**🎮 Jogo detectado:** ${gameName}`)
+    );
+  } else {
+    containerBuilder.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(`**⚠️ Jogo:** Nenhum jogo público encontrado`)
+    );
+  }
+
+  containerBuilder
+    .addSeparatorComponents(
+      new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+    )
+    .addActionRowComponents(
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Secondary)
+          .setLabel("sim, meu perfil")
+          .setCustomId("confirmar_compra_sim"),
+
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Secondary)
+          .setLabel("não, quero mudar")
+          .setCustomId("confirmar_compra_nao")
+      )
+    );
+
+  await interaction.reply({
+    flags: MessageFlags.IsComponentsV2,
+    components: [containerBuilder],
+  });
+});
+
+// ================================================================
+// 🔵 BOTÕES DO CONTAINER DE CONFIRMAÇÃO
+// ================================================================
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isButton()) return;
+
+  // ⛔ VOLTAR AO FORMULÁRIO
+  if (interaction.customId === "confirmar_compra_nao") {
+    return openPurchaseForm(interaction);
+  }
+
+  // ============================================================
+  // 🟢 CONFIRMAR COMPRA - USANDO LINK DE CRIAÇÃO CORRETO
+  // ============================================================
+  if (interaction.customId === "confirmar_compra_sim") {
+    const data = userPurchaseData.get(interaction.user.id);
+
+    if (!data) {
+      return interaction.reply({
+        content: "❌ Erro: não encontrei seus dados da compra.",
+        ephemeral: true
+      });
+    }
+
+    const { usuario, valorDesejado, valorComTaxa, placeId, gameName, gamepassCreateUrl } = data;
+
+    // 🔵 CORREÇÃO: Usar o link de CRIAÇÃO gerado automaticamente
+    const finalGamepassUrl = gamepassCreateUrl || "https://create.roblox.com/dashboard/creations/passes";
+
+    // Container final
+    const containerBuilder = new ContainerBuilder()
+      .setAccentColor(15105570)
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent("**DETALHES DA SUA COMPRA**")
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`**Usuário Roblox:** ${usuario}`)
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`**Robux que você vai receber:** ${valorDesejado}`)
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(`**Valor da Gamepass (com taxa):** ${valorComTaxa} Robux`)
+      );
+
+    // Adicionar informações do jogo se detectado
+    if (gameName) {
+      containerBuilder
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`**Jogo selecionado:** ${gameName}`)
+        )
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`**Place ID:** ${placeId}`)
+        );
+    } else {
+      containerBuilder
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`Jogo não detectado automaticamente`)
+        )
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(`Você precisará selecionar o jogo manualmente`)
+        );
+    }
+
+    containerBuilder
+      .addSeparatorComponents(
+        new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+      )
+      .addMediaGalleryComponents(
+        new MediaGalleryBuilder().addItems(
+          new MediaGalleryItemBuilder().setURL(
+            "https://media.discordapp.net/attachments/1397917461336035471/1439417508955426846/INICIAR.png?format=webp"
+          )
+        )
+      )
+      .addSeparatorComponents(
+        new SeparatorBuilder().setSpacing(SeparatorSpacingSize.Small).setDivider(true)
+      )
+      .addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          `**Importante:** Crie uma gamepass de **${valorComTaxa} Robux** para receber **${valorDesejado} Robux**`
+        )
+      );
+
+    // 🔵 MENSAGEM ESPECÍFICA PARA LINK AUTOMÁTICO
+    if (gamepassCreateUrl) {
+      containerBuilder.addTextDisplayComponents(
+        new TextDisplayBuilder().setContent(
+          "Clique em **criar gamepass**, desligue os preços regionais, deixe o nome como donate,  coloque o preço informado e por fim item a venda."
+        )
+      );
+    } else {
+      containerBuilder
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            "1: Clique em **Criar Gamepass** e selecione o jogo onde quer criar a gamepass."
+          )
+        )
+        .addTextDisplayComponents(
+          new TextDisplayBuilder().setContent(
+            "2: Configure o preço para o valor indicado acima"
+          )
+        );
+    }
+
+    containerBuilder.addTextDisplayComponents(
+      new TextDisplayBuilder().setContent(
+        "Ao criar a gamepass aperte no botão **detectar**"
+      )
+    );
+
+    const components = [
+      containerBuilder,
+      new ActionRowBuilder().addComponents(
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Link)
+          .setLabel("criar gamepass")
+          .setURL(finalGamepassUrl),
+
+        new ButtonBuilder()
+          .setStyle(ButtonStyle.Secondary)
+          .setLabel("link da gamepass")
+          .setCustomId("208492f748564cee8e14dc3d6eefd4ed")
+      ),
+    ];
+
+    return interaction.reply({
+      flags: MessageFlags.IsComponentsV2,
+      components
+    });
+  }
+});
+
+// ================================================================
+// 🔵 FORMULÁRIO: LINK DA GAMEPASS
+// ================================================================
+client.on(Events.InteractionCreate, async (interaction) => {
+  if (!interaction.isModalSubmit()) return;
+  if (interaction.customId !== "modal_link_gamepass") return;
+
+  const gamepassLink = interaction.fields.getTextInputValue("gamepass_url");
+
+  return interaction.reply({
+    content: `**Gamepass enviada:**\n${gamepassLink}`,
+    ephemeral: true,
+  });
+});
+
+client.login(TOKEN);
